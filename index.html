@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Oktoberfest Flieger</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg, #1a3a5c 0%, #2d5a8a 100%);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    overflow: hidden;
+  }
+  h1 {
+    font-size: 2.5em;
+    margin-bottom: 10px;
+    text-shadow: 3px 3px 0 #c8102e, 6px 6px 0 #ffcc00;
+    letter-spacing: 2px;
+  }
+  .subtitle {
+    margin-bottom: 15px;
+    color: #ffcc00;
+    font-style: italic;
+  }
+  #game-container {
+    position: relative;
+    border: 6px solid #c8102e;
+    border-radius: 10px;
+    box-shadow: 0 0 30px rgba(255, 204, 0, 0.5);
+    background: #87ceeb;
+  }
+  canvas {
+    display: block;
+    border-radius: 4px;
+  }
+  #hud {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 1.2em;
+    font-weight: bold;
+    color: white;
+    text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+    pointer-events: none;
+    z-index: 10;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.75);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+    border-radius: 4px;
+  }
+  #overlay h2 {
+    font-size: 3em;
+    margin-bottom: 20px;
+    color: #ffcc00;
+    text-shadow: 3px 3px 0 #c8102e;
+  }
+  #overlay p {
+    font-size: 1.2em;
+    margin-bottom: 10px;
+    text-align: center;
+    max-width: 600px;
+    padding: 0 20px;
+  }
+  #overlay button {
+    margin-top: 25px;
+    padding: 15px 40px;
+    font-size: 1.3em;
+    font-weight: bold;
+    background: #c8102e;
+    color: white;
+    border: 3px solid #ffcc00;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: transform 0.1s, background 0.2s;
+  }
+  #overlay button:hover {
+    background: #ff1a3e;
+    transform: scale(1.05);
+  }
+  .controls-info {
+    margin-top: 15px;
+    color: #ffcc00;
+    font-size: 1em;
+  }
+  .footer {
+    margin-top: 15px;
+    font-size: 0.9em;
+    opacity: 0.8;
+  }
+</style>
+</head>
+<body>
+  <h1>OKTOBERFEST FLIEGER</h1>
+  <div class="subtitle">O'zapft is — flieg durch die Wiesn!</div>
+  <div id="game-container">
+    <canvas id="game" width="900" height="500"></canvas>
+    <div id="hud">
+      <div>Zeit: <span id="time">3:00</span></div>
+      <div>Punkte: <span id="score">0</span></div>
+      <div>Speed: <span id="speed">1.0x</span></div>
+    </div>
+    <div id="overlay">
+      <h2 id="overlay-title">BEREIT?</h2>
+      <p id="overlay-text">Steuere das Flugzeug mit den <b>Pfeiltasten ↑ ↓</b> über und unter die Oktoberfest-Hindernisse!</p>
+      <p>Halte 3 Minuten durch — das Flugzeug wird immer schneller!</p>
+      <button id="start-btn">START</button>
+      <div class="controls-info">↑ Hoch &nbsp;|&nbsp; ↓ Runter &nbsp;|&nbsp; Leertaste = Pause</div>
+    </div>
+  </div>
+  <div class="footer">Prost! 🍺 Halte dich von Riesenrädern, Bierkrügen und Brezeln fern!</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+const timeEl = document.getElementById('time');
+const scoreEl = document.getElementById('score');
+const speedEl = document.getElementById('speed');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlay-title');
+const overlayText = document.getElementById('overlay-text');
+const startBtn = document.getElementById('start-btn');
+
+const GAME_DURATION = 180;
+const START_SPEED = 3;
+const MAX_SPEED = 12;
+
+let state = 'menu';
+let plane, obstacles, clouds, particles, bgItems;
+let elapsed, score, lastObstacleTime, lastCloudTime;
+let keys = {};
+let lastFrame = 0;
+let paused = false;
+
+function resetGame() {
+  plane = {
+    x: 120,
+    y: H / 2,
+    w: 70,
+    h: 30,
+    vy: 0,
+    rotation: 0,
+  };
+  obstacles = [];
+  clouds = [];
+  particles = [];
+  bgItems = [];
+  elapsed = 0;
+  score = 0;
+  lastObstacleTime = 0;
+  lastCloudTime = 0;
+  for (let i = 0; i < 5; i++) {
+    clouds.push(makeCloud(Math.random() * W));
+  }
+  for (let i = 0; i < 3; i++) {
+    bgItems.push(makeBgItem(Math.random() * W));
+  }
+}
+
+function currentSpeed() {
+  const t = Math.min(elapsed / GAME_DURATION, 1);
+  return START_SPEED + (MAX_SPEED - START_SPEED) * t;
+}
+
+function makeCloud(x) {
+  return {
+    x: x,
+    y: 30 + Math.random() * (H - 200),
+    size: 30 + Math.random() * 40,
+    speed: 0.5 + Math.random() * 0.8,
+  };
+}
+
+function makeBgItem(x) {
+  const types = ['ferris-bg', 'tent', 'beer-tent'];
+  return {
+    x: x,
+    type: types[Math.floor(Math.random() * types.length)],
+    y: H - 100,
+  };
+}
+
+function makeObstacle() {
+  const types = ['ferris', 'mug', 'pretzel', 'tent-top', 'sausage'];
+  const type = types[Math.floor(Math.random() * types.length)];
+  const fromTop = Math.random() < 0.5;
+  let h, y;
+  if (type === 'ferris') {
+    h = 180 + Math.random() * 80;
+    y = fromTop ? 0 : H - h;
+  } else if (type === 'tent-top') {
+    h = 130 + Math.random() * 60;
+    y = fromTop ? 0 : H - h;
+  } else {
+    h = 100 + Math.random() * 80;
+    y = fromTop ? 0 : H - h;
+  }
+  return {
+    x: W + 50,
+    y: y,
+    w: 90,
+    h: h,
+    type: type,
+    fromTop: fromTop,
+    passed: false,
+    rotation: 0,
+  };
+}
+
+function makeParticle(x, y, color) {
+  return {
+    x: x, y: y,
+    vx: (Math.random() - 0.5) * 6,
+    vy: (Math.random() - 0.5) * 6,
+    life: 1,
+    color: color,
+    size: 2 + Math.random() * 3,
+  };
+}
+
+document.addEventListener('keydown', (e) => {
+  keys[e.key] = true;
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (state === 'playing') paused = !paused;
+  }
+  if (['ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+});
+document.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+startBtn.addEventListener('click', () => {
+  resetGame();
+  state = 'playing';
+  paused = false;
+  overlay.style.display = 'none';
+  lastFrame = performance.now();
+  requestAnimationFrame(loop);
+});
+
+function update(dt) {
+  if (paused) return;
+  elapsed += dt;
+  if (elapsed >= GAME_DURATION) {
+    win();
+    return;
+  }
+
+  const speed = currentSpeed();
+
+  if (keys['ArrowUp']) plane.vy -= 0.6;
+  if (keys['ArrowDown']) plane.vy += 0.6;
+  plane.vy *= 0.92;
+  plane.y += plane.vy;
+  plane.rotation = plane.vy * 0.04;
+
+  if (plane.y < 20) { plane.y = 20; plane.vy = 0; }
+  if (plane.y > H - plane.h - 20) { plane.y = H - plane.h - 20; plane.vy = 0; }
+
+  for (const c of clouds) {
+    c.x -= c.speed * (speed / START_SPEED) * 0.6;
+    if (c.x + c.size < 0) {
+      c.x = W + c.size;
+      c.y = 30 + Math.random() * (H - 200);
+    }
+  }
+
+  for (const b of bgItems) {
+    b.x -= speed * 0.4;
+    if (b.x + 150 < 0) {
+      b.x = W + Math.random() * 200;
+      const types = ['ferris-bg', 'tent', 'beer-tent'];
+      b.type = types[Math.floor(Math.random() * types.length)];
+    }
+  }
+
+  const obstacleInterval = Math.max(0.7, 1.6 - (elapsed / GAME_DURATION) * 0.9);
+  if (elapsed - lastObstacleTime > obstacleInterval) {
+    obstacles.push(makeObstacle());
+    lastObstacleTime = elapsed;
+  }
+
+  for (const o of obstacles) {
+    o.x -= speed;
+    if (o.type === 'ferris' || o.type === 'ferris-bg') o.rotation += 0.02;
+    if (!o.passed && o.x + o.w < plane.x) {
+      o.passed = true;
+      score += 10;
+      for (let i = 0; i < 8; i++) {
+        particles.push(makeParticle(plane.x + plane.w, plane.y + plane.h/2, '#ffcc00'));
+      }
+    }
+    if (rectCollide(plane, o)) {
+      gameOver();
+      return;
+    }
+  }
+  obstacles = obstacles.filter(o => o.x + o.w > -50);
+
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= dt * 1.5;
+  }
+  particles = particles.filter(p => p.life > 0);
+
+  if (Math.random() < 0.3) {
+    particles.push({
+      x: plane.x + 5,
+      y: plane.y + plane.h / 2 + (Math.random() - 0.5) * 6,
+      vx: -2 - Math.random() * 2,
+      vy: (Math.random() - 0.5) * 0.5,
+      life: 0.5,
+      color: 'rgba(200,200,200,0.7)',
+      size: 3 + Math.random() * 3,
+    });
+  }
+}
+
+function rectCollide(a, b) {
+  const margin = 8;
+  return a.x + margin < b.x + b.w &&
+         a.x + a.w - margin > b.x &&
+         a.y + margin < b.y + b.h &&
+         a.y + a.h - margin > b.y;
+}
+
+function draw() {
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+  skyGrad.addColorStop(0, '#ffb347');
+  skyGrad.addColorStop(0.4, '#ffcc70');
+  skyGrad.addColorStop(0.8, '#87ceeb');
+  skyGrad.addColorStop(1, '#5a9fd4');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  drawSun();
+
+  for (const c of clouds) drawCloud(c);
+
+  ctx.fillStyle = '#3a7a3a';
+  ctx.fillRect(0, H - 60, W, 60);
+  ctx.fillStyle = '#2d5a2d';
+  for (let i = 0; i < W; i += 30) {
+    ctx.fillRect(i + (elapsed * 50) % 30 - 30, H - 60, 4, 8);
+  }
+
+  for (const b of bgItems) drawBgItem(b);
+
+  for (const o of obstacles) drawObstacle(o);
+
+  for (const p of particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  drawPlane();
+
+  if (paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffcc00';
+    ctx.font = 'bold 60px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PAUSE', W/2, H/2);
+    ctx.font = '20px sans-serif';
+    ctx.fillStyle = 'white';
+    ctx.fillText('Leertaste zum Fortfahren', W/2, H/2 + 40);
+  }
+}
+
+function drawSun() {
+  ctx.fillStyle = 'rgba(255, 220, 100, 0.7)';
+  ctx.beginPath();
+  ctx.arc(W - 100, 80, 50, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 240, 150, 0.4)';
+  ctx.beginPath();
+  ctx.arc(W - 100, 80, 70, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawCloud(c) {
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, c.size * 0.6, 0, Math.PI * 2);
+  ctx.arc(c.x + c.size * 0.5, c.y - c.size * 0.2, c.size * 0.5, 0, Math.PI * 2);
+  ctx.arc(c.x + c.size, c.y, c.size * 0.6, 0, Math.PI * 2);
+  ctx.arc(c.x + c.size * 0.5, c.y + c.size * 0.1, c.size * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBgItem(b) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.globalAlpha = 0.5;
+  if (b.type === 'ferris-bg') {
+    drawFerrisWheel(0, 0, 80, elapsed * 0.5);
+  } else if (b.type === 'tent') {
+    drawTent(0, 0, 100, 80);
+  } else if (b.type === 'beer-tent') {
+    drawBeerTent(0, 0, 120, 90);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawObstacle(o) {
+  ctx.save();
+  if (o.type === 'ferris') {
+    drawFerrisWheel(o.x + o.w/2, o.fromTop ? o.y + o.h - 40 : o.y + 40, Math.min(o.w, o.h) / 2 + 20, o.rotation);
+  } else if (o.type === 'mug') {
+    drawBeerMug(o.x, o.y, o.w, o.h);
+  } else if (o.type === 'pretzel') {
+    drawPretzel(o.x + o.w/2, o.y + o.h/2, Math.min(o.w, o.h)/2);
+  } else if (o.type === 'tent-top') {
+    drawTent(o.x, o.y + (o.fromTop ? 0 : 0), o.w, o.h);
+  } else if (o.type === 'sausage') {
+    drawSausage(o.x, o.y, o.w, o.h);
+  }
+  ctx.restore();
+}
+
+function drawFerrisWheel(cx, cy, r, rot) {
+  ctx.strokeStyle = '#444';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.6, cy + r);
+  ctx.lineTo(cx, cy);
+  ctx.lineTo(cx + r * 0.6, cy + r);
+  ctx.stroke();
+
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#888';
+  for (let i = 0; i < 8; i++) {
+    const a = rot + i * Math.PI / 4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    ctx.stroke();
+  }
+
+  const gondolaColors = ['#c8102e', '#ffcc00', '#0066cc', '#00aa44'];
+  for (let i = 0; i < 8; i++) {
+    const a = rot + i * Math.PI / 4;
+    const gx = cx + Math.cos(a) * r;
+    const gy = cy + Math.sin(a) * r;
+    ctx.fillStyle = gondolaColors[i % 4];
+    ctx.fillRect(gx - 6, gy - 4, 12, 10);
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gx - 6, gy - 4, 12, 10);
+  }
+
+  ctx.fillStyle = '#ffcc00';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBeerMug(x, y, w, h) {
+  ctx.fillStyle = '#e8b545';
+  ctx.fillRect(x + 5, y + 20, w - 25, h - 25);
+  ctx.fillStyle = '#fff8e0';
+  ctx.beginPath();
+  ctx.ellipse(x + (w-20)/2 + 5, y + 20, (w-25)/2, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath();
+    ctx.arc(x + 10 + i * 12, y + 8, 6 + Math.random() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#8b6914';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(x + w - 20, y + 30);
+  ctx.quadraticCurveTo(x + w + 5, y + h/2, x + w - 20, y + h - 15);
+  ctx.stroke();
+  ctx.strokeStyle = '#3a3a3a';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x + 5, y + 20, w - 25, h - 25);
+  ctx.beginPath();
+  ctx.moveTo(x + 5, y + 35);
+  ctx.lineTo(x + w - 20, y + 35);
+  ctx.moveTo(x + 5, y + h - 15);
+  ctx.lineTo(x + w - 20, y + h - 15);
+  ctx.stroke();
+}
+
+function drawPretzel(cx, cy, r) {
+  ctx.strokeStyle = '#8b4513';
+  ctx.lineWidth = r * 0.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.4, cy, r * 0.5, Math.PI * 0.2, Math.PI * 1.8);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx + r * 0.4, cy, r * 0.5, Math.PI * 1.2, Math.PI * 0.8, true);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.1, cy + r * 0.3);
+  ctx.quadraticCurveTo(cx, cy + r * 0.7, cx + r * 0.1, cy + r * 0.3);
+  ctx.stroke();
+  ctx.fillStyle = 'white';
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * r * 0.5, cy + Math.sin(a) * r * 0.4, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawTent(x, y, w, h) {
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.moveTo(x, y + h);
+  ctx.lineTo(x + w/2, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'white';
+  for (let i = 0; i < 5; i++) {
+    ctx.fillRect(x + i * (w/5), y + h - 8, w/10, 8);
+  }
+  ctx.fillStyle = '#ffcc00';
+  ctx.beginPath();
+  ctx.moveTo(x + w/2 - 6, y - 10);
+  ctx.lineTo(x + w/2 + 12, y - 5);
+  ctx.lineTo(x + w/2 - 6, y);
+  ctx.fill();
+}
+
+function drawBeerTent(x, y, w, h) {
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#0066cc';
+  for (let i = 0; i < 6; i++) {
+    if (i % 2 === 0) {
+      ctx.fillRect(x + i * (w/6), y, w/6, h);
+    }
+  }
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.moveTo(x - 5, y);
+  ctx.lineTo(x + w/2, y - 25);
+  ctx.lineTo(x + w + 5, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawSausage(x, y, w, h) {
+  ctx.fillStyle = '#a04020';
+  ctx.beginPath();
+  ctx.ellipse(x + w/2, y + h/2, w * 0.4, h * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#5a1a0a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd700';
+  ctx.beginPath();
+  ctx.ellipse(x + w/2 - 5, y + h/2 - 5, w * 0.15, h * 0.1, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPlane() {
+  ctx.save();
+  ctx.translate(plane.x + plane.w/2, plane.y + plane.h/2);
+  ctx.rotate(plane.rotation);
+
+  ctx.fillStyle = '#c8102e';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, plane.w/2, plane.h/2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.moveTo(-5, -plane.h/2);
+  ctx.lineTo(15, -plane.h/2 - 14);
+  ctx.lineTo(-15, -plane.h/2 - 14);
+  ctx.lineTo(-25, -plane.h/2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#0066cc';
+  ctx.beginPath();
+  ctx.moveTo(-15, plane.h/2);
+  ctx.lineTo(5, plane.h/2 + 12);
+  ctx.lineTo(-25, plane.h/2 + 12);
+  ctx.lineTo(-30, plane.h/2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffcc00';
+  ctx.beginPath();
+  ctx.moveTo(-plane.w/2 + 5, -plane.h/2 + 4);
+  ctx.lineTo(-plane.w/2 - 8, -plane.h/2 - 6);
+  ctx.lineTo(-plane.w/2 - 8, -plane.h/2 + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#88ccee';
+  ctx.beginPath();
+  ctx.ellipse(plane.w/4, -2, 8, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#444';
+  ctx.fillRect(plane.w/2 - 4, -1, 6, 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(plane.w/2 + 2, 0, 12, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function updateHUD() {
+  const remaining = Math.max(0, GAME_DURATION - elapsed);
+  const m = Math.floor(remaining / 60);
+  const s = Math.floor(remaining % 60).toString().padStart(2, '0');
+  timeEl.textContent = `${m}:${s}`;
+  scoreEl.textContent = score;
+  speedEl.textContent = (currentSpeed() / START_SPEED).toFixed(1) + 'x';
+}
+
+function gameOver() {
+  state = 'gameover';
+  overlayTitle.textContent = 'CRASH!';
+  overlayText.innerHTML = `Du hast <b>${score}</b> Punkte gesammelt.<br>Du bist nach <b>${formatTime(elapsed)}</b> abgestürzt.`;
+  startBtn.textContent = 'NOCHMAL';
+  overlay.style.display = 'flex';
+}
+
+function win() {
+  state = 'won';
+  overlayTitle.textContent = 'O\'ZAPFT IS! 🍺';
+  overlayText.innerHTML = `Du hast die ganzen 3 Minuten überlebt!<br>Endpunktzahl: <b>${score}</b>`;
+  startBtn.textContent = 'NOCHMAL';
+  overlay.style.display = 'flex';
+}
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function loop(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+
+  if (state === 'playing') {
+    update(dt);
+    draw();
+    updateHUD();
+    requestAnimationFrame(loop);
+  } else {
+    draw();
+  }
+}
+
+resetGame();
+draw();
+</script>
+</body>
+</html>
